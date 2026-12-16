@@ -1,0 +1,7 @@
+.env
+backend/hospital_reception.db*
+backend/__pycache__/
+backend/app/__pycache__/
+backend/tests/__pycache__/
+frontend/node_modules/
+frontend/dist/

@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/ArtIntegrationModal.tsx","./src/components/CalendarView.tsx","./src/components/ChatPanel.tsx","./src/components/DirectoryView.tsx","./src/components/PreVisitModal.tsx","./src/components/RecordsView.tsx","./src/components/StaffDesk.tsx"],"version":"5.9.3"}
