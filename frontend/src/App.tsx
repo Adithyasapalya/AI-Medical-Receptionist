@@ -5,6 +5,7 @@ import {
   Database,
   FileSpreadsheet,
   Headset,
+  KeyRound,
   Menu,
   MessageSquareHeart,
   PanelLeftClose,
@@ -13,7 +14,7 @@ import {
   Stethoscope,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, getProjectApiKey, setProjectApiKey } from "./api";
 import { ArtIntegrationModal } from "./components/ArtIntegrationModal";
 import { CalendarView } from "./components/CalendarView";
 import { ChatPanel } from "./components/ChatPanel";
@@ -51,10 +52,40 @@ export default function App() {
   const [deskAppointmentRef, setDeskAppointmentRef] = useState<string>("");
   const [showArtModal, setShowArtModal] = useState(false);
   const [artStatus, setArtStatus] = useState<ArtStatus | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [projectKeyInput, setProjectKeyInput] = useState(() => getProjectApiKey());
+  const [authError, setAuthError] = useState("");
+  const [authChecking, setAuthChecking] = useState(false);
+  const [apiRefreshNonce, setApiRefreshNonce] = useState(0);
 
   useEffect(() => {
     api.getArtStatus().then(setArtStatus).catch(() => {});
+  }, [apiRefreshNonce]);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setAuthModalOpen(true);
+    };
+    window.addEventListener("harborview:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("harborview:unauthorized", onUnauthorized);
   }, []);
+
+  const handleUnlockProjectKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    setAuthChecking(true);
+    setProjectApiKey(projectKeyInput);
+    try {
+      const s = await api.getArtStatus();
+      setArtStatus(s);
+      setAuthModalOpen(false);
+      setApiRefreshNonce((n) => n + 1);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Invalid API key");
+    } finally {
+      setAuthChecking(false);
+    }
+  };
 
   const startNewChat = () => {
     const fresh = createSessionId();
@@ -222,6 +253,18 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthError("");
+                setAuthModalOpen(true);
+              }}
+              title="Set Project API Key"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <KeyRound className="h-3 w-3 text-teal-700" />
+              <span className="hidden sm:inline">API Key</span>
+            </button>
             <span
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border ${
                 artStatus?.datalake_reachable
@@ -239,7 +282,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 py-5">
+        <main key={apiRefreshNonce} className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 py-5">
           {tab === "chat" && (
             <ChatPanel
               sessionId={sessionId}
@@ -277,6 +320,53 @@ export default function App() {
           onClose={() => setShowArtModal(false)}
           onStatusChange={setArtStatus}
         />
+      )}
+
+      {authModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleUnlockProjectKey}
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-teal-400" />
+                <h3 className="font-semibold text-sm">Project API Key Required</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="rounded-lg p-1 hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-slate-600">
+                Enter your <code>PROJECT_API_KEY</code> from <code>.env</code> to authorize browser access to protected{" "}
+                <code>/api/*</code> endpoints.
+              </p>
+              <input
+                type="password"
+                value={projectKeyInput}
+                onChange={(e) => setProjectKeyInput(e.target.value)}
+                placeholder="hv_live_..."
+                autoFocus
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
+              />
+              {authError && <p className="text-rose-600 font-medium">{authError}</p>}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={authChecking}
+                  className="rounded-lg bg-teal-700 px-4 py-2 font-medium text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {authChecking ? "Verifying..." : "Unlock"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { api } from "../api";
+import { api, buildWsUrl } from "../api";
 import type { AppointmentCard, AppointmentDetails, HandoffCard } from "../types";
 
 interface QueueEvent {
@@ -76,8 +76,7 @@ export const StaffDesk: React.FC<Props> = ({ initialAppointmentRef }) => {
     if (initialAppointmentRef) {
       selectCustomer(initialAppointmentRef);
     }
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/live/reception`);
+    const ws = new WebSocket(buildWsUrl("reception"));
     ws.onmessage = () => {
       loadAll();
     };

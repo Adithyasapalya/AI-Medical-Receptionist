@@ -14,7 +14,7 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { api } from "../api";
+import { api, buildIcsUrl, buildWsUrl } from "../api";
 import type { AppointmentCard, ChatMessage, SlotOption } from "../types";
 import { PreVisitModal } from "./PreVisitModal";
 
@@ -166,8 +166,7 @@ export const ChatPanel: React.FC<Props> = ({
   }, [sessionId]);
 
   useEffect(() => {
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/live/session:${sessionId}`);
+    const ws = new WebSocket(buildWsUrl(`session:${sessionId}`));
     ws.onmessage = (ev) => {
       try {
         const parsed = JSON.parse(ev.data);
@@ -526,7 +525,7 @@ export const ChatPanel: React.FC<Props> = ({
                           Add to Google Calendar
                         </a>
                         <a
-                          href={`/api/appointments/${encodeURIComponent(m.appointment.appointment_ref)}/ics`}
+                          href={buildIcsUrl(m.appointment.appointment_ref)}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
                         >
                           Download .ics

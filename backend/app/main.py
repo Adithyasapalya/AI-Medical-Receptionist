@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import mimetypes
 import re
@@ -39,7 +40,7 @@ class ReceptionHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key")
         self.end_headers()
         self.wfile.write(body)
 
@@ -63,9 +64,28 @@ class ReceptionHandler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key")
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def _is_authorized(self, path: str, qs: dict[str, str]) -> bool:
+        expected = settings.project_api_key.strip()
+        if not expected:
+            return True
+        if path in ("/api/health", "/api/whatsapp/webhook"):
+            return True
+        if not path.startswith("/api/") and not path.startswith("/ws/live/"):
+            return True
+
+        header_key = (self.headers.get("x-api-key") or "").strip()
+        auth_hdr = (self.headers.get("Authorization") or "").strip()
+        bearer_key = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+        query_key = qs.get("api_key", "").strip() if (path.startswith("/ws/live/") or path.endswith("/ics")) else ""
+
+        for candidate in (header_key, bearer_key, query_key):
+            if candidate and hmac.compare_digest(candidate, expected):
+                return True
+        return False
 
     def _handle_ws_upgrade(self, channel: str) -> None:
         ws_key = self.headers.get("Sec-WebSocket-Key")
@@ -105,6 +125,10 @@ class ReceptionHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+
+        if not self._is_authorized(path, qs):
+            self._send_json(401, {"detail": "Unauthorized: valid x-api-key or Authorization Bearer token required"})
+            return
 
         if path.startswith("/ws/live/"):
             channel = unquote(path[len("/ws/live/"):])
@@ -279,6 +303,10 @@ class ReceptionHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         qs = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+
+        if not self._is_authorized(path, qs):
+            self._send_json(401, {"detail": "Unauthorized: valid x-api-key or Authorization Bearer token required"})
+            return
 
         try:
             body = self._read_json()

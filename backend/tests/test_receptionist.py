@@ -23,6 +23,7 @@ class HospitalReceptionistTests(unittest.TestCase):
         config.settings.database_path = str(Path(self.tmp_dir.name) / "test_hospital.db")
         config.settings.art_api_key = ""
         config.settings.openai_api_key = ""
+        config.settings.project_api_key = ""
         database.init_db()
 
     def tearDown(self) -> None:
@@ -523,6 +524,65 @@ class HospitalReceptionistTests(unittest.TestCase):
             store.datalake_store.reset_bootstrap_flag()
             mock_art.shutdown()
             mock_art.server_close()
+
+    def test_project_api_key_enforcement(self) -> None:
+        config.settings.project_api_key = "hv_live_test_secret_123"
+        server = create_server(host="127.0.0.1", port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            # Public health & WhatsApp verification stay reachable without PROJECT_API_KEY
+            self.assertEqual(requests.get(f"{base}/api/health", timeout=5).status_code, 200)
+            self.assertEqual(
+                requests.get(
+                    f"{base}/api/whatsapp/webhook",
+                    params={
+                        "hub.mode": "subscribe",
+                        "hub.verify_token": config.settings.whatsapp_verify_token,
+                        "hub.challenge": "ok-wa",
+                    },
+                    timeout=5,
+                ).status_code,
+                200,
+            )
+
+            # Protected APIs reject missing or wrong keys
+            self.assertEqual(requests.get(f"{base}/api/slots", timeout=5).status_code, 401)
+            self.assertEqual(
+                requests.get(f"{base}/api/slots", headers={"x-api-key": "wrong"}, timeout=5).status_code,
+                401,
+            )
+            self.assertEqual(
+                requests.post(
+                    f"{base}/api/chat",
+                    json={"session_id": "s1", "message": "hi"},
+                    timeout=5,
+                ).status_code,
+                401,
+            )
+
+            # Valid x-api-key and Bearer tokens succeed
+            r_xkey = requests.get(
+                f"{base}/api/slots?limit=5",
+                headers={"x-api-key": "hv_live_test_secret_123"},
+                timeout=5,
+            )
+            self.assertEqual(r_xkey.status_code, 200)
+            self.assertGreater(len(r_xkey.json()), 0)
+
+            r_bearer = requests.post(
+                f"{base}/api/chat",
+                headers={"Authorization": "Bearer hv_live_test_secret_123"},
+                json={"session_id": "auth-sess", "message": "hello"},
+                timeout=5,
+            )
+            self.assertEqual(r_bearer.status_code, 200)
+        finally:
+            config.settings.project_api_key = ""
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

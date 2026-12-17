@@ -14,11 +14,47 @@ import type {
   Treatment,
 } from "./types";
 
+const PROJECT_KEY_STORAGE = "harborview_project_api_key";
+
+export function getProjectApiKey(): string {
+  return localStorage.getItem(PROJECT_KEY_STORAGE) || "";
+}
+
+export function setProjectApiKey(key: string): void {
+  const cleaned = key.trim();
+  if (cleaned) {
+    localStorage.setItem(PROJECT_KEY_STORAGE, cleaned);
+  } else {
+    localStorage.removeItem(PROJECT_KEY_STORAGE);
+  }
+}
+
+export function buildWsUrl(channel: string): string {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const key = getProjectApiKey();
+  const qs = key ? `?api_key=${encodeURIComponent(key)}` : "";
+  return `${proto}//${window.location.host}/ws/live/${channel}${qs}`;
+}
+
+export function buildIcsUrl(appointmentRef: string): string {
+  const key = getProjectApiKey();
+  const qs = key ? `?api_key=${encodeURIComponent(key)}` : "";
+  return `/api/appointments/${encodeURIComponent(appointmentRef)}/ics${qs}`;
+}
+
 async function req<T>(url: string, options?: RequestInit): Promise<T> {
+  const apiKey = getProjectApiKey();
   const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options?.headers || {}) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(apiKey ? { "x-api-key": apiKey } : {}),
+      ...(options?.headers || {}),
+    },
     ...options,
   });
+  if (res.status === 401) {
+    window.dispatchEvent(new CustomEvent("harborview:unauthorized"));
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Request failed");

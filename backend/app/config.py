@@ -47,6 +47,7 @@ class Settings:
     host: str = os.getenv("HOST", "0.0.0.0")
     port: int = int(os.getenv("PORT", "8000"))
     database_path: str = os.getenv("DATABASE_PATH", str(ROOT_DIR / "backend" / "hospital_reception.db"))
+    project_api_key: str = os.getenv("PROJECT_API_KEY", "")
 
     whatsapp_access_token: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
     whatsapp_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
