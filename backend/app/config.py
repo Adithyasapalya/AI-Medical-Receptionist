@@ -37,6 +37,10 @@ class Settings:
     art_api_key: str = os.getenv("ART_API_KEY", "")
     art_agent_slug: str = os.getenv("ART_AGENT_SLUG", "hospital-receptionist-agent")
     art_agent_ref: str = os.getenv("ART_AGENT_REF", "")
+    art_client_id: str = os.getenv("ART_CLIENT_ID", "")
+    art_client_secret: str = os.getenv("ART_CLIENT_SECRET", "")
+    art_login_email: str = os.getenv("ART_LOGIN_EMAIL", "")
+    art_login_password: str = os.getenv("ART_LOGIN_PASSWORD", "")
 
     llm_provider: str = os.getenv("LLM_PROVIDER", "auto")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")

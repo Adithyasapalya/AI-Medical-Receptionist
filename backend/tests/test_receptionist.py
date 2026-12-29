@@ -22,6 +22,7 @@ class HospitalReceptionistTests(unittest.TestCase):
         self.tmp_dir = tempfile.TemporaryDirectory()
         config.settings.database_path = str(Path(self.tmp_dir.name) / "test_hospital.db")
         config.settings.art_api_key = ""
+        config.settings.art_agent_ref = ""
         config.settings.openai_api_key = ""
         config.settings.project_api_key = ""
         database.init_db()
@@ -352,46 +353,46 @@ class HospitalReceptionistTests(unittest.TestCase):
                 all(v["patient_ref"] == ash1_b1["patient_ref"] for v in hist_ash1.json()["visits"])
             )
 
-            # Multi-month Google-Calendar-style view: Dec 25-31 & Jan 2027 dynamic slots + future booking
+            # Multi-month Google-Calendar-style view: Dec 30 & Feb 2027 dynamic slots + future booking
             dec_cal = requests.get(f"{base}/api/calendar", params={"month": "2026-12"}, timeout=5).json()
             self.assertEqual(dec_cal["selected_month"], "2026-12")
             self.assertEqual(len(dec_cal["calendar_days"]), 31)
-            dec28 = next(d for d in dec_cal["calendar_days"] if d["date"] == "2026-12-28")
-            self.assertGreater(dec28["free_count"], 0)
+            dec30 = next(d for d in dec_cal["calendar_days"] if d["date"] == "2026-12-30")
+            self.assertGreater(dec30["free_count"], 0)
 
-            jan_cal = requests.get(f"{base}/api/calendar", params={"month": "2027-01"}, timeout=5).json()
-            self.assertEqual(jan_cal["selected_month"], "2027-01")
-            self.assertEqual(jan_cal["month_label"], "January 2027")
-            self.assertEqual(len(jan_cal["calendar_days"]), 31)
-            jan_slot_id = None
-            for doc in jan_cal["doctors"]:
+            feb_cal = requests.get(f"{base}/api/calendar", params={"month": "2027-02"}, timeout=5).json()
+            self.assertEqual(feb_cal["selected_month"], "2027-02")
+            self.assertEqual(feb_cal["month_label"], "February 2027")
+            self.assertEqual(len(feb_cal["calendar_days"]), 28)
+            feb_slot_id = None
+            for doc in feb_cal["doctors"]:
                 for cell in doc["cells"].values():
                     if cell and cell["status"] == "available" and not cell["requires_staff_approval"]:
-                        jan_slot_id = cell["slot_id"]
+                        feb_slot_id = cell["slot_id"]
                         break
-                if jan_slot_id:
+                if feb_slot_id:
                     break
-            self.assertIsNotNone(jan_slot_id)
-            self.assertTrue(jan_slot_id.startswith("SLT-202701"))
+            self.assertIsNotNone(feb_slot_id)
+            self.assertTrue(feb_slot_id.startswith("SLT-202702"))
 
-            jan_book = requests.post(
+            feb_book = requests.post(
                 f"{base}/api/appointments/book",
                 json={
-                    "session_id": "jan-future",
-                    "slot_id": jan_slot_id,
+                    "session_id": "feb-future",
+                    "slot_id": feb_slot_id,
                     "patient_name": "Future Month Patient",
                     "patient_phone": "555-777-8888",
                 },
                 timeout=5,
             )
-            self.assertEqual(jan_book.status_code, 200)
-            jan_booked_date = jan_book.json()["appointment"]["slot_date"]
-            self.assertTrue(jan_booked_date.startswith("2027-01"))
+            self.assertEqual(feb_book.status_code, 200)
+            feb_booked_date = feb_book.json()["appointment"]["slot_date"]
+            self.assertTrue(feb_booked_date.startswith("2027-02"))
 
-            jan_cal_after = requests.get(
-                f"{base}/api/calendar", params={"month": "2027-01", "date": jan_booked_date}, timeout=5
+            feb_cal_after = requests.get(
+                f"{base}/api/calendar", params={"month": "2027-02", "date": feb_booked_date}, timeout=5
             ).json()
-            self.assertGreaterEqual(jan_cal_after["summary"]["booked_appointments"], 1)
+            self.assertGreaterEqual(feb_cal_after["summary"]["booked_appointments"], 1)
         finally:
             server.shutdown()
             server.server_close()

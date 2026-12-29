@@ -553,11 +553,151 @@ class ArtClient:
     async def push_record(self, table_name: str, row_data: dict[str, Any]) -> bool:
         return await asyncio.to_thread(self.push_record_sync, table_name, row_data)
 
+    @staticmethod
+    def _recv_exact(sock: socket.socket, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError("WebSocket closed")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _send_ws_json(self, sock: socket.socket, payload: dict[str, Any]) -> None:
+        payload_bytes = json.dumps(payload).encode("utf-8")
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        length = len(payload_bytes)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload_bytes))
+        sock.sendall(bytes(header) + masked)
+
+    def _recv_ws_json(self, sock: socket.socket) -> Optional[dict[str, Any]]:
+        while True:
+            hdr = self._recv_exact(sock, 2)
+            opcode = hdr[0] & 0x0F
+            plen = hdr[1] & 0x7F
+            if plen == 126:
+                plen = struct.unpack("!H", self._recv_exact(sock, 2))[0]
+            elif plen == 127:
+                plen = struct.unpack("!Q", self._recv_exact(sock, 8))[0]
+            if hdr[1] & 0x80:
+                mask = self._recv_exact(sock, 4)
+                raw = self._recv_exact(sock, plen)
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
+            else:
+                data = self._recv_exact(sock, plen)
+            if opcode == 0x8:
+                return None
+            if opcode == 0x9:
+                # Pong
+                sock.sendall(bytes([0x8A, 0x80]) + os.urandom(4))
+                continue
+            if opcode in (0x1, 0x2):
+                return json.loads(data.decode("utf-8"))
+
+    def _get_session_access_token_sync(self) -> Optional[str]:
+        if not (settings.art_login_email.strip() and settings.art_login_password.strip()):
+            return None
+
+        import time
+        cached_tok = getattr(self, "_cached_session_token", None)
+        cached_exp = getattr(self, "_cached_session_token_exp", 0.0)
+        if cached_tok and time.time() < cached_exp:
+            return cached_tok
+
+        import base64
+        import hashlib
+        import os
+        import secrets
+        import urllib.parse
+
+        base = settings.art_base_url.rstrip("/")
+        redirect_uri = f"{base}/"
+        verifier = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        state = secrets.token_urlsafe(16)
+
+        session = requests.Session()
+        r1 = session.get(
+            f"{base}/idp/auth/tenant/login",
+            params={
+                "redirect-uri": redirect_uri,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": state,
+            },
+            timeout=10,
+        )
+        if r1.status_code != 200:
+            return None
+
+        r2 = session.post(
+            f"{base}/idp/auth/tenant/login",
+            data={
+                "redirect_uri": redirect_uri,
+                "scope": "auth",
+                "signupPath": "/idp/auth/tenant/register",
+                "client_id": "web-client",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": state,
+                "email": settings.art_login_email.strip(),
+                "password": settings.art_login_password.strip(),
+            },
+            allow_redirects=False,
+            timeout=10,
+        )
+        loc = r2.headers.get("Location", "")
+        if loc.startswith("/"):
+            r2b = session.get(f"{base}{loc}", allow_redirects=False, timeout=10)
+            loc = r2b.headers.get("Location", "")
+
+        code = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("code", [None])[0]
+        if not code:
+            return None
+
+        r3 = session.post(
+            f"{base}/idp/auth/{settings.art_tenant}/token-exchange",
+            json={
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "tenant_name": settings.art_tenant,
+                "code_verifier": verifier,
+                "device_id": "web-client-device",
+                "device_name": "Browser",
+                "platform": "web",
+                "app_version": "1.0.0",
+            },
+            timeout=10,
+        )
+        if r3.status_code != 200:
+            return None
+        body = r3.json()
+        tok = body.get("data", {}).get("access_token") or body.get("access_token")
+        if tok:
+            self._cached_session_token = tok
+            self._cached_session_token_exp = time.time() + 900
+        return tok
+
     def invoke_agent_lab_sync(self, session_id: str, user_message: str) -> Optional[str]:
-        """Invoke an ART Agent Lab agent over ART's WS token + ADK WebSocket transport if configured."""
-        if not self.is_configured() or not settings.art_agent_ref.strip():
+        """Invoke an ART Agent Lab agent over ART's /ws/auth/token + /ws/v1/connect protocol."""
+        ref = settings.art_agent_ref.strip()
+        if not ref:
             return None
         try:
+            session_token = self._get_session_access_token_sync()
+            if not session_token:
+                return None
+
             ws_auth_url = f"{settings.art_base_url.rstrip('/')}/ws/auth/token"
             auth_resp = requests.post(
                 ws_auth_url,
@@ -565,7 +705,7 @@ class ArtClient:
                     "x-org": settings.art_tenant,
                     "projectkey": settings.art_project_key,
                     "environment": settings.art_environment,
-                    "t-pass": settings.art_api_key,
+                    "t-pass": session_token,
                     "content-type": "application/json",
                 },
                 json={},
@@ -580,12 +720,16 @@ class ArtClient:
             parsed_url = urlparse(settings.art_base_url)
             host = parsed_url.hostname or "demo.arealtimetech.com"
             port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
-            raw_sock = socket.create_connection((host, port), timeout=10)
+            raw_sock = socket.create_connection((host, port), timeout=25)
             sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if parsed_url.scheme == "https" else raw_sock
 
             key = base64.b64encode(os.urandom(16)).decode("ascii")
+            ws_path = (
+                f"/ws/v1/connect?connection_id=&Org-Title={settings.art_tenant}"
+                f"&token={ws_token}&environment={settings.art_environment}&project-key={settings.art_project_key}"
+            )
             handshake = (
-                f"GET /v1/connect?token={ws_token} HTTP/1.1\r\n"
+                f"GET {ws_path} HTTP/1.1\r\n"
                 f"Host: {host}\r\n"
                 "Upgrade: websocket\r\n"
                 "Connection: Upgrade\r\n"
@@ -598,44 +742,63 @@ class ArtClient:
                 sock.close()
                 return None
 
-            payload_bytes = json.dumps(
-                {
-                    "type": "publish",
-                    "channel": f"agent_com_{settings.art_agent_ref.strip()}",
-                    "threadId": session_id,
-                    "requestId": str(uuid.uuid4()),
-                    "data": {"message": user_message, "input": user_message},
-                }
-            ).encode("utf-8")
-
-            mask = os.urandom(4)
-            header = bytearray([0x81])
-            length = len(payload_bytes)
-            if length < 126:
-                header.append(0x80 | length)
-            elif length < 65536:
-                header.append(0x80 | 126)
-                header.extend(struct.pack("!H", length))
-            else:
-                header.append(0x80 | 127)
-                header.extend(struct.pack("!Q", length))
-            header.extend(mask)
-            masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload_bytes))
-            sock.sendall(bytes(header) + masked)
-
-            frame_hdr = sock.recv(2)
-            if len(frame_hdr) < 2:
+            ready_msg = self._recv_ws_json(sock)
+            if not ready_msg:
                 sock.close()
                 return None
-            plen = frame_hdr[1] & 0x7F
-            if plen == 126:
-                plen = struct.unpack("!H", sock.recv(2))[0]
-            elif plen == 127:
-                plen = struct.unpack("!Q", sock.recv(8))[0]
-            data = sock.recv(plen)
+            ready_content = json.loads(ready_msg.get("content", "{}")) if isinstance(ready_msg.get("content"), str) else ready_msg.get("content", {})
+            conn_id = ready_content.get("connection_id", "")
+
+            channel = ref if ref.startswith("agent_com_") else f"agent_com_{ref}"
+            try:
+                thread_uuid = str(uuid.UUID(session_id))
+            except ValueError:
+                thread_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, session_id or "default"))
+
+            self._send_ws_json(
+                sock,
+                {
+                    "from": conn_id,
+                    "channel": "art_secure",
+                    "event": "channel-subscribe",
+                    "content": json.dumps({"channel": channel}),
+                    "ref_id": f"{conn_id}_secure_{uuid.uuid4().hex[:8]}",
+                },
+            )
+            self._send_ws_json(
+                sock,
+                {
+                    "from": conn_id,
+                    "to": [],
+                    "channel": channel,
+                    "event": "user_input",
+                    "content": json.dumps({"user_input": user_message, "thread_id": thread_uuid}),
+                    "ref_id": f"{conn_id}_{channel}_1",
+                    "thread_id": thread_uuid,
+                    "execution_origin": "playground",
+                },
+            )
+
+            for _ in range(30):
+                frame = self._recv_ws_json(sock)
+                if not frame:
+                    break
+                if frame.get("channel") != channel:
+                    continue
+                parsed = frame.get("content")
+                while isinstance(parsed, str):
+                    try:
+                        parsed = json.loads(parsed)
+                    except json.JSONDecodeError:
+                        break
+                if isinstance(parsed, dict) and parsed.get("status") == "final_response" and parsed.get("message"):
+                    sock.close()
+                    return str(parsed["message"])
+                if isinstance(parsed, dict) and parsed.get("message") and parsed.get("type") == "agent_general_response":
+                    sock.close()
+                    return str(parsed["message"])
             sock.close()
-            parsed = json.loads(data.decode("utf-8"))
-            return parsed.get("content") or parsed.get("response") or parsed.get("message")
+            return None
         except Exception:
             return None
 
