@@ -581,13 +581,61 @@ async def handle_chat_turn(
         )
 
     # 3. Try ART Agent Lab (if configured with API key & agent ref)
-    art_reply = await art_client.invoke_agent_lab(session_id, user_message)
+    today_str = datetime.now().date().isoformat()
+    art_prompt = f"[Today is {today_str}]\n{user_message}"
+    art_reply = await art_client.invoke_agent_lab(session_id, art_prompt)
     if art_reply:
+        lower_art = art_reply.lower()
+        appt_ref = _extract_appointment_ref(art_reply)
+        if appt_ref:
+            appt_card = scheduler.get_appointment_details(appt_ref)
+            if appt_card:
+                slot_row = get_store().get_slot(appt_card.slot_id)
+                if slot_row and slot_row.get("status") == "available":
+                    target_slot_status = "pending_approval" if appt_card.status == "pending_approval" else "booked"
+                    get_store().update_slot(appt_card.slot_id, {"status": target_slot_status})
+                ctx.pop("proposed_slots", None)
+                ctx["last_appointment_ref"] = appt_ref
+                get_store().upsert_session(session_id, ctx)
+                return save_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=art_reply,
+                    intent="art_agent_lab",
+                    appointment=appt_card,
+                    actions_taken=["art_agent_lab_ws", "sync_appointment_card"],
+                )
+
+        if re.search(r"\bno\s+(?:available|free|open)\b.{0,25}\bslots?\b|\bno\s+slots?\s+available\b", lower_art):
+            has_pending_booking = bool(ctx.get("proposed_slots") and (_extract_name(user_message) or _extract_phone(user_message)))
+            if has_pending_booking or scheduler.lookup_availability(limit=1):
+                return await _run_experienced_receptionist(session_id, user_message, sess, ctx)
+
+        matched_slots: list[SlotOption] = []
+        if any(k in lower_art for k in ("would you like", "provide your full name", "provide your name", "available slot", "10:30", "09:30", "11:30", "14:30", "15:30", "16:30")):
+            combined = f"{user_message} {art_reply}".lower()
+            target_date: Optional[str] = None
+            date_m = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", combined)
+            if date_m:
+                target_date = date_m.group(1)
+            elif "today" in combined or today_str in combined:
+                target_date = today_str
+            doc_id: Optional[str] = None
+            for d in scheduler.list_doctors():
+                if d["name"].lower() in combined or d["name"].split()[-1].lower() in combined:
+                    doc_id = d["doctor_id"]
+                    break
+            matched_slots = scheduler.lookup_availability(doctor_id=doc_id, date_str=target_date, limit=4)
+            if matched_slots:
+                ctx["proposed_slots"] = [s.model_dump() for s in matched_slots]
+                get_store().upsert_session(session_id, ctx)
+
         return save_message(
             session_id=session_id,
             role="assistant",
             content=art_reply,
             intent="art_agent_lab",
+            slots=matched_slots,
             actions_taken=["art_agent_lab_ws"],
         )
 

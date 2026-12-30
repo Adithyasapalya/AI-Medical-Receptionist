@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   Building2,
   Calendar,
-  Database,
   FileSpreadsheet,
   Headset,
   KeyRound,
@@ -206,26 +205,6 @@ export default function App() {
           >
             <PlusCircle className="h-4 w-4 shrink-0 text-teal-700" />
             {!sidebarCollapsed && <span className="truncate">New Visit Chat</span>}
-          </button>
-
-          <button
-            type="button"
-            title={sidebarCollapsed ? (artStatus?.datalake_reachable ? "ART Datalake Active" : "ART Setup") : undefined}
-            onClick={() => setShowArtModal(true)}
-            className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium border cursor-pointer ${
-              sidebarCollapsed ? "lg:justify-center lg:px-0" : ""
-            } ${
-              artStatus?.datalake_reachable
-                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                : "border-slate-300 bg-slate-900 text-white hover:bg-slate-800"
-            }`}
-          >
-            <Database className="h-4 w-4 shrink-0" />
-            {!sidebarCollapsed && (
-              <span className="truncate">
-                {artStatus?.datalake_reachable ? "ART Datalake Active" : "ART Setup"}
-              </span>
-            )}
           </button>
         </div>
       </aside>

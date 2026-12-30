@@ -720,7 +720,7 @@ class ArtClient:
             parsed_url = urlparse(settings.art_base_url)
             host = parsed_url.hostname or "demo.arealtimetech.com"
             port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
-            raw_sock = socket.create_connection((host, port), timeout=25)
+            raw_sock = socket.create_connection((host, port), timeout=45)
             sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if parsed_url.scheme == "https" else raw_sock
 
             key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -779,7 +779,7 @@ class ArtClient:
                 },
             )
 
-            for _ in range(30):
+            for _ in range(60):
                 frame = self._recv_ws_json(sock)
                 if not frame:
                     break
